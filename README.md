@@ -1,0 +1,1 @@
+# Detekcija kontura objekata na slici otvoreni kod
