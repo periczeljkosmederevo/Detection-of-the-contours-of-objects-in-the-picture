@@ -70,6 +70,7 @@
   <ItemGroup>
     <Compile Include="ContourDetectionOptions.cs" />
     <Compile Include="DifferenceEdgeDetector.cs" />
+    <Compile Include="IContourDetector.cs" />
     <Compile Include="ImageFileService.cs" />
     <Compile Include="IPixelFilter.cs" />
     <Compile Include="MainForm.cs">
