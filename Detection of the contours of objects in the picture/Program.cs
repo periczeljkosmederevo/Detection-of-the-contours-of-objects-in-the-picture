@@ -41,13 +41,15 @@
  * Program name    : Detection of the contours of objects in the picture                              *
  * Program version : 1.0                                                                              *
  * Created in      : IDE SharpDevelop ver. 4.4                                                        *
- * Code autor      : Perić Željko                                                                     *
+ * Code author     : Perić Željko                                                                     *
  * Code language   : C#, вер. 4.0                                                                     *
  * Date            : 17.04.2015 - 03.05.2015                                                          *
+ * Last Updated on : 10.12.2026                                                                       *
+ * Updated in      : MS Visual Studio 2026                                                            *
+ * Code language   : C#, вер. 8.0                                                                     *
  *                                                                                                    *
- *                                                                                                    *
- * Program description : Program detects contours (edges) of objects at image                         *
- *                       saved at JPЕG or BMP standard 24 bits RGB format.                            *
+ * Program description : Program detects contours (edges) of objects in an image                      *
+ *                       saved at JPEG or BMP standard 24 bits RGB format.                            *
  *                                                                                                    *
  * 			Detection of edge points is performed by algorithm which represents a variation of        *
  * 			"Difference Edge Detection" algorithm shown at Code Project site by                       *
@@ -56,12 +58,12 @@
  *                                                                                                    *
  *          This algorithm is based on the assumption that the contour (edge) of the object           *
  *          at the image is noticeable with the naked eye if there is a significant difference        *
- *          between the color of pairs of opposing pixels positioned directly around the              *
+ *          between the color of pairs of oposing pixels positioned directly around the               *
  *          observed point that belongs to the edge of object. This refers to the pairs               *
  *          of points which can form the straight line that passes through the observed point.        *
  *                                                                                                    *
  *                   0 0 0   0 1 0   1 0 0   0 0 1   2 - observed point                               *
- *                   1 2 1   0 2 0   0 2 0   0 2 0   1 - a pair of opposing points                    *
+ *                   1 2 1   0 2 0   0 2 0   0 2 0   1 - a pair of oposing points                     *
  *                   0 0 0   0 1 0   0 0 1   1 0 0                                                    *
  *                                                                                                    *
  *          In the essence, we must find the maximum value of color differences,                      *
@@ -87,13 +89,13 @@
  *                   New processing of the original image                                             *
  *                 - Changing the type of display of the processed image, automatically starts        *
  *                   New processing of the original image                                             *
+ *                 - Resizing the window proportionally scales the image panels and controls          *
  *                                                                                                    *
  *                                                                                                    *
  *                                                                              All the best,         *
  *                                                                              Author                *
  *                                                                                                    *
  ******************************************************************************************************/
-
 using System;
 using System.Windows.Forms;
 
