@@ -61,6 +61,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace Detection_of_the_contours_of_objects_in_the_picture
@@ -117,7 +118,6 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
                 return;
             }
 
-            // Oslobađanje prethodne slike iz memorije
             if (Original_image != null)
             {
                 Original_image.Dispose();
@@ -149,7 +149,6 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
                     continue;
                 }
 
-                // Ispravljeno: čita se ekstenzija iz Save_Image_Dialog umesto Load_Image_Dialog
                 string ext = Path.GetExtension(Save_Image_Dialog.FileName).ToUpperInvariant();
                 if (ext == ".BMP")
                 {
@@ -176,7 +175,7 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
         #region - Main part of program -
 
         /// <summary>
-        /// Jednokratno učitava bajtove slike i unapred izračunava osvetljenost (Brightness) svakog piksela.
+        /// Jednokratno učitava bajtove slike i paralelno izračunava osvetljenost (Brightness) svakog piksela.
         /// </summary>
         private void Prepare_Image_Cache()
         {
@@ -196,8 +195,8 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
             Marshal.Copy(bmpData.Scan0, _originalBytes, 0, _totalBytes);
             Original_image.UnlockBits(bmpData);
 
-            // Brzo izračunavanje HSL Brightness vrednosti: (Max(R,G,B) + Min(R,G,B)) / 510f
-            for (int y = 0; y < _imageHeight; y++)
+            // Paralelno izračunavanje HSL Brightness vrednosti po redovima
+            Parallel.For(0, _imageHeight, y =>
             {
                 int rowByteOffset = y * _stride;
                 int rowPixelOffset = y * _imageWidth;
@@ -214,7 +213,7 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
 
                     _brightness[rowPixelOffset + x] = (max + min) / 510.0f;
                 }
-            }
+            });
         }
 
         private void Start_Contour_Detection()
@@ -238,8 +237,8 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
             int widthMinus1 = _imageWidth - 1;
             int heightMinus1 = _imageHeight - 1;
 
-            // Jedan objedinjeni prolaz za detekciju ivica i primenu filtera prikaza
-            for (int y = 1; y < heightMinus1; y++)
+            // Višenitna obrada redova slike na svim jezgrima procesora
+            Parallel.For(1, heightMinus1, y =>
             {
                 int rowOffset = y * _imageWidth;
                 int prevRowOffset = (y - 1) * _imageWidth;
@@ -308,7 +307,7 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
                     _resultBytes[bIdx + 1] = g;
                     _resultBytes[bIdx + 2] = r;
                 }
-            }
+            });
 
             // Kreiranje rezultujuće slike i oslobađanje stare
             Bitmap resultBmp = new Bitmap(_imageWidth, _imageHeight, Allowed_RGB_pixel_format);
