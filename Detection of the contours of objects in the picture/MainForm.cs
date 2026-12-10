@@ -58,12 +58,12 @@
  *                                                                                                    *
  ******************************************************************************************************/
 
-using System;
-using System.Drawing;
-using System.Windows.Forms;
 using Detection_of_the_contours_of_objects_in_the_picture.IO;
 using Detection_of_the_contours_of_objects_in_the_picture.Processing;
 using Detection_of_the_contours_of_objects_in_the_picture.UI;
+using System;
+using System.Drawing;
+using System.Windows.Forms;
 
 namespace Detection_of_the_contours_of_objects_in_the_picture
 {
