@@ -8,7 +8,7 @@
  * Date            : 17.04.2015 - 03.05.2015                                                          *
  *                                                                                                    *
  *                                                                                                    *
- * Program description : Program detects contours (edges) of objects a image                         *
+ * Program description : Program detects contours (edges) of objects a image                          *
  *                       saved at JPЕG or BMP standard 24 bits RGB format.                            *
  *                                                                                                    *
  * 			Detection of edge points is performed by algorithm which represents a variation of        *
