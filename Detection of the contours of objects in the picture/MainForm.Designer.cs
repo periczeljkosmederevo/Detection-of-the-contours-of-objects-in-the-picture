@@ -187,7 +187,8 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
             // 
             // Load_Image_Dialog
             // 
-            this.Load_Image_Dialog.Filter = "Битмапе|*.bmp|Јпег|*.jpg|Сви типови|*.*";
+            this.Load_Image_Dialog.Filter = "Image Files (*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff)|*.jpg;*.jpeg;*.png;*.bm" +
+    "p;*.gif;*.tif;*.tiff|All Files (*.*)|*.*";
             this.Load_Image_Dialog.Title = "Одаберите слику за обраду";
             // 
             // Invert_Edge_Color
@@ -338,8 +339,9 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
             // Save_Image_Dialog
             // 
             this.Save_Image_Dialog.DefaultExt = "bmp";
-            this.Save_Image_Dialog.FileName = "*.bmp";
-            this.Save_Image_Dialog.Filter = "Битмапе|*.bmp|Јпег|*.jpg|Сви типови|*.*";
+            this.Save_Image_Dialog.FileName = "Нова слика.bmp";
+            this.Save_Image_Dialog.Filter = "PNG Image (*.png)|*.png|JPEG Image (*.jpg)|*.jpg|Bitmap Image (*.bmp)|*.bmp|TIFF " +
+    "Image (*.tif)|*.tif|GIF Image (*.gif)|*.gif";
             this.Save_Image_Dialog.Title = "Снимање обрађене слике";
             // 
             // MainForm
