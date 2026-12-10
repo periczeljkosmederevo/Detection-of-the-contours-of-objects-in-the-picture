@@ -1,11 +1,12 @@
-﻿
-/******************************************************************************************************
+﻿/******************************************************************************************************
  * Program name    : Detection of the contours of objects in the picture                              *
  * Program version : 1.0                                                                              *
  * Created in      : IDE SharpDevelop ver. 4.4                                                        *
  * Code autor      : Perić Željko                                                                     *
  * Code language   : C#, вер. 4.0                                                                     *
  * Date            : 17.04.2015 - 03.05.2015                                                          *
+ * Last Updated on : 10.12.2026                                                                       *
+ * Updated in      : MS Visual Studio 2026                                                            *
  *                                                                                                    *
  *                                                                                                    *
  * Program description : Program detects contours (edges) of objects a image                          *
