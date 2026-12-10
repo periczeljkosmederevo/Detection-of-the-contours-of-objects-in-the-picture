@@ -49,6 +49,7 @@
  * Added proportional dual-panel layout resizing and horizontal centering of child controls.           *
  * Fixed file extension check when saving output images (reading Save_Image_Dialog instead of          *
  * Load_Image_Dialog) and added support for .JPEG extension.                                           *
+ * AddedDrag and Drop option for picture box and support for all image formats.                        *
  *******************************************************************************************************/
 
 /******************************************************************************************************

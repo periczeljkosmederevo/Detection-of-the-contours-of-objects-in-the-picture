@@ -49,6 +49,7 @@
  * Added proportional dual-panel layout resizing and horizontal centering of child controls.           *
  * Fixed file extension check when saving output images (reading Save_Image_Dialog instead of          *
  * Load_Image_Dialog) and added support for .JPEG extension.                                           *
+ * AddedDrag and Drop option for picture box and support for all image formats.                        *
  *******************************************************************************************************/
 
 /******************************************************************************************************
@@ -173,6 +174,8 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
             this.Image_1.TabIndex = 0;
             this.Image_1.TabStop = false;
             this.Image_1.Click += new System.EventHandler(this.Image_1_Click);
+            this.Image_1.DragDrop += new System.Windows.Forms.DragEventHandler(this.Image_1_DragDrop);
+            this.Image_1.DragEnter += new System.Windows.Forms.DragEventHandler(this.Image_1_DragEnter);
             // 
             // Image_2
             // 

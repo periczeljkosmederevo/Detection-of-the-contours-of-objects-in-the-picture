@@ -58,12 +58,12 @@
  *                                                                                                    *
  ******************************************************************************************************/
 
-using Detection_of_the_contours_of_objects_in_the_picture.IO;
-using Detection_of_the_contours_of_objects_in_the_picture.Processing;
-using Detection_of_the_contours_of_objects_in_the_picture.UI;
 using System;
 using System.Drawing;
 using System.Windows.Forms;
+using Detection_of_the_contours_of_objects_in_the_picture.IO;
+using Detection_of_the_contours_of_objects_in_the_picture.Processing;
+using Detection_of_the_contours_of_objects_in_the_picture.UI;
 
 namespace Detection_of_the_contours_of_objects_in_the_picture
 {
@@ -77,6 +77,12 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
         public MainForm()
         {
             InitializeComponent();
+
+            Load_Image_Dialog.Filter = "Image Files (*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff)|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff|All Files (*.*)|*.*";
+            Save_Image_Dialog.Filter = "PNG Image (*.png)|*.png|JPEG Image (*.jpg)|*.jpg|Bitmap Image (*.bmp)|*.bmp|TIFF Image (*.tif)|*.tif|GIF Image (*.gif)|*.gif";
+
+            // Omogućavanje Drag & Drop prevlačenja slika na Image_1
+            Image_1.AllowDrop = true;
 
             _contourDetector = new DifferenceEdgeDetector();
             _fileService = new ImageFileService();
@@ -92,9 +98,42 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
             if (Load_Image_Dialog.ShowDialog() != DialogResult.OK)
                 return;
 
+            LoadImageFromFile(Load_Image_Dialog.FileName);
+        }
+
+        private void Image_1_DragEnter(object sender, DragEventArgs e)
+        {
+            if (e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (files != null && files.Length > 0 && _fileService.IsSupportedExtension(files[0]))
+                {
+                    e.Effect = DragDropEffects.Copy;
+                    return;
+                }
+            }
+
+            e.Effect = DragDropEffects.None;
+        }
+
+        private void Image_1_DragDrop(object sender, DragEventArgs e)
+        {
+            if (e.Data == null || !e.Data.GetDataPresent(DataFormats.FileDrop))
+                return;
+
+            string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (files != null && files.Length > 0)
+            {
+                Load_Image_Dialog.FileName = files[0];
+                LoadImageFromFile(files[0]);
+            }
+        }
+
+        private void LoadImageFromFile(string filePath)
+        {
             try
             {
-                Bitmap loadedBmp = _fileService.Load24BitRgbBitmap(Load_Image_Dialog.FileName);
+                Bitmap loadedBmp = _fileService.Load24BitRgbBitmap(filePath);
 
                 _debounceTimer.Stop();
 
@@ -111,7 +150,7 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
 
                 RunContourDetection();
             }
-            catch (Exception ex) when (ex is NotSupportedException || ex is InvalidOperationException)
+            catch (Exception ex) when (ex is NotSupportedException || ex is InvalidOperationException || ex is ArgumentException)
             {
                 MessageBox.Show(ex.Message, "Error!", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
             }
@@ -306,4 +345,5 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
  * Added proportional dual-panel layout resizing and horizontal centering of child controls.           *
  * Fixed file extension check when saving output images (reading Save_Image_Dialog instead of          *
  * Load_Image_Dialog) and added support for .JPEG extension.                                           *
+ * AddedDrag and Drop option for picture box and support for all image formats.                        *
  *******************************************************************************************************/
