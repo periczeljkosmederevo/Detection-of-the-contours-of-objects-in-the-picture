@@ -60,6 +60,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -71,12 +72,13 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
         #region - Declaration of global variables -
 
         private Bitmap Original_image;
+        private Bitmap _resultBitmap;
         private const PixelFormat Allowed_RGB_pixel_format = PixelFormat.Format24bppRgb;
 
         // Keširani podaci originalne slike (računaju se samo jednom pri učitavanju)
         private byte[] _originalBytes;
         private byte[] _resultBytes;
-        private float[] _brightness;
+        private ushort[] _brightness;
         private int _imageWidth;
         private int _imageHeight;
         private int _stride;
@@ -175,7 +177,7 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
         #region - Main part of program -
 
         /// <summary>
-        /// Jednokratno učitava bajtove slike i paralelno izračunava osvetljenost (Brightness) svakog piksela.
+        /// Jednokratno učitava bajtove slike, priprema stalni izlazni Bitmap i računa celobrojnu osvetljenost (0..510).
         /// </summary>
         private void Prepare_Image_Cache()
         {
@@ -190,12 +192,23 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
 
             _originalBytes = new byte[_totalBytes];
             _resultBytes = new byte[_totalBytes];
-            _brightness = new float[_imageWidth * _imageHeight];
+            _brightness = new ushort[_imageWidth * _imageHeight];
 
             Marshal.Copy(bmpData.Scan0, _originalBytes, 0, _totalBytes);
             Original_image.UnlockBits(bmpData);
 
-            // Paralelno izračunavanje HSL Brightness vrednosti po redovima
+            // Kopiranje rubnih piksela (1px okvir) u _resultBytes samo jednom pri učitavanju slike
+            Buffer.BlockCopy(_originalBytes, 0, _resultBytes, 0, _totalBytes);
+
+            // Kreiranje jednog stalnog izlaznog Bitmap-a umesto alokacije pri svakoj promeni
+            if (_resultBitmap != null)
+            {
+                _resultBitmap.Dispose();
+            }
+            _resultBitmap = new Bitmap(_imageWidth, _imageHeight, Allowed_RGB_pixel_format);
+            Image_2.Image = _resultBitmap;
+
+            // Paralelno izračunavanje osvetljenosti u opsegu 0..510 (2 bajta po pikselu)
             Parallel.For(0, _imageHeight, y =>
             {
                 int rowByteOffset = y * _stride;
@@ -211,61 +224,131 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
                     byte max = r > g ? (r > b ? r : b) : (g > b ? g : b);
                     byte min = r < g ? (r < b ? r : b) : (g < b ? g : b);
 
-                    _brightness[rowPixelOffset + x] = (max + min) / 510.0f;
+                    _brightness[rowPixelOffset + x] = (ushort)(max + min);
                 }
             });
         }
 
         private void Start_Contour_Detection()
         {
-            if (_originalBytes == null)
+            if (_originalBytes == null || _resultBitmap == null)
                 return;
 
-            // Kopiranje originalnih bajtova kao osnove (čuva rubne piksele debljine 1px)
-            Buffer.BlockCopy(_originalBytes, 0, _resultBytes, 0, _totalBytes);
-
-            float lowerLimit = (float)Lower_Brightness_Limit.Value;
-            float upperLimit = (float)Upper_Brightness_Limit.Value;
+            // Skaliranje pragova na opseg 0..510
+            int lowerLimit = (int)((float)Lower_Brightness_Limit.Value * 510.0f);
+            int upperLimit = (int)((float)Upper_Brightness_Limit.Value * 510.0f);
 
             bool invertEdge = Invert_Edge_Color.Checked;
-            bool isBlackWhite = Black_White.Checked;
-            bool isGrayScale = Gray_Scale.Checked;
-
             byte lowVal = invertEdge ? (byte)255 : (byte)0;
             byte highVal = invertEdge ? (byte)0 : (byte)255;
 
+            // Izbor specijalizovane petlje van Parallel.For (eliminisani if uslovi unutar petlje)
+            if (Black_White.Checked)
+            {
+                Process_BlackWhite(lowerLimit, upperLimit, invertEdge, lowVal, highVal);
+            }
+            else if (Gray_Scale.Checked)
+            {
+                Process_GrayScale(lowerLimit, upperLimit, lowVal, highVal);
+            }
+            else
+            {
+                Process_RGB(lowerLimit, upperLimit, lowVal, highVal);
+            }
+
+            // Upis u već postojeći Bitmap i osvežavanje prikaza bez nove GDI+ alokacije
+            Rectangle rect = new Rectangle(0, 0, _imageWidth, _imageHeight);
+            BitmapData bmpData = _resultBitmap.LockBits(rect, ImageLockMode.WriteOnly, Allowed_RGB_pixel_format);
+
+            Marshal.Copy(_resultBytes, 0, bmpData.Scan0, _totalBytes);
+            _resultBitmap.UnlockBits(bmpData);
+
+            Image_2.Invalidate();
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private int ComputeMaxDiff(int prevRowOffset, int rowOffset, int nextRowOffset, int x)
+        {
+            int d1 = _brightness[prevRowOffset + x - 1] - _brightness[nextRowOffset + x + 1];
+            if (d1 < 0)
+                d1 = -d1;
+
+            int d2 = _brightness[nextRowOffset + x - 1] - _brightness[prevRowOffset + x + 1];
+            if (d2 < 0)
+                d2 = -d2;
+            if (d2 > d1)
+                d1 = d2;
+
+            int d3 = _brightness[nextRowOffset + x] - _brightness[prevRowOffset + x];
+            if (d3 < 0)
+                d3 = -d3;
+            if (d3 > d1)
+                d1 = d3;
+
+            int d4 = _brightness[rowOffset + x - 1] - _brightness[rowOffset + x + 1];
+            if (d4 < 0)
+                d4 = -d4;
+            if (d4 > d1)
+                d1 = d4;
+
+            return d1;
+        }
+
+        private void Process_RGB(int lowerLimit, int upperLimit, byte lowVal, byte highVal)
+        {
             int widthMinus1 = _imageWidth - 1;
             int heightMinus1 = _imageHeight - 1;
 
-            // Višenitna obrada redova slike na svim jezgrima procesora
             Parallel.For(1, heightMinus1, y =>
             {
                 int rowOffset = y * _imageWidth;
-                int prevRowOffset = (y - 1) * _imageWidth;
-                int nextRowOffset = (y + 1) * _imageWidth;
-                int byteRowOffset = y * _stride;
+                int prevRowOffset = rowOffset - _imageWidth;
+                int nextRowOffset = rowOffset + _imageWidth;
+                int bIdx = (y * _stride) + 3;
 
                 for (int x = 1; x < widthMinus1; x++)
                 {
-                    // 1. Dijagonala gore-levo / dole-desno
-                    float mfd = Math.Abs(_brightness[prevRowOffset + x - 1] - _brightness[nextRowOffset + x + 1]);
+                    int mfd = ComputeMaxDiff(prevRowOffset, rowOffset, nextRowOffset, x);
 
-                    // 2. Dijagonala dole-levo / gore-desno
-                    float diff = Math.Abs(_brightness[nextRowOffset + x - 1] - _brightness[prevRowOffset + x + 1]);
-                    if (diff > mfd)
-                        mfd = diff;
+                    if (mfd < lowerLimit)
+                    {
+                        _resultBytes[bIdx] = lowVal;
+                        _resultBytes[bIdx + 1] = lowVal;
+                        _resultBytes[bIdx + 2] = lowVal;
+                    }
+                    else if (mfd > upperLimit)
+                    {
+                        _resultBytes[bIdx] = highVal;
+                        _resultBytes[bIdx + 1] = highVal;
+                        _resultBytes[bIdx + 2] = highVal;
+                    }
+                    else
+                    {
+                        _resultBytes[bIdx] = _originalBytes[bIdx];
+                        _resultBytes[bIdx + 1] = _originalBytes[bIdx + 1];
+                        _resultBytes[bIdx + 2] = _originalBytes[bIdx + 2];
+                    }
 
-                    // 3. Vertikalno gore / dole
-                    diff = Math.Abs(_brightness[nextRowOffset + x] - _brightness[prevRowOffset + x]);
-                    if (diff > mfd)
-                        mfd = diff;
+                    bIdx += 3;
+                }
+            });
+        }
 
-                    // 4. Horizontalno levo / desno
-                    diff = Math.Abs(_brightness[rowOffset + x - 1] - _brightness[rowOffset + x + 1]);
-                    if (diff > mfd)
-                        mfd = diff;
+        private void Process_BlackWhite(int lowerLimit, int upperLimit, bool invertEdge, byte lowVal, byte highVal)
+        {
+            int widthMinus1 = _imageWidth - 1;
+            int heightMinus1 = _imageHeight - 1;
 
-                    int bIdx = byteRowOffset + (x * 3);
+            Parallel.For(1, heightMinus1, y =>
+            {
+                int rowOffset = y * _imageWidth;
+                int prevRowOffset = rowOffset - _imageWidth;
+                int nextRowOffset = rowOffset + _imageWidth;
+                int bIdx = (y * _stride) + 3;
+
+                for (int x = 1; x < widthMinus1; x++)
+                {
+                    int mfd = ComputeMaxDiff(prevRowOffset, rowOffset, nextRowOffset, x);
                     byte r, g, b;
 
                     if (mfd < lowerLimit)
@@ -283,46 +366,69 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
                         r = _originalBytes[bIdx + 2];
                     }
 
-                    // Primena režima prikaza direktno u istom prolazu
-                    if (isBlackWhite)
-                    {
-                        if (invertEdge)
-                        {
-                            if (r < 255 || g < 255 || b < 255)
-                                r = g = b = 0;
-                        }
-                        else
-                        {
-                            if (r > 0 || g > 0 || b > 0)
-                                r = g = b = 255;
-                        }
-                    }
-                    else if (isGrayScale)
-                    {
-                        byte gray = (byte)((0.299f * r) + (0.587f * g) + (0.114f * b));
-                        r = g = b = gray;
-                    }
+                    byte finalVal;
+                    if (invertEdge)
+                        finalVal = (r < 255 || g < 255 || b < 255) ? (byte)0 : (byte)255;
+                    else
+                        finalVal = (r > 0 || g > 0 || b > 0) ? (byte)255 : (byte)0;
 
-                    _resultBytes[bIdx] = b;
-                    _resultBytes[bIdx + 1] = g;
-                    _resultBytes[bIdx + 2] = r;
+                    _resultBytes[bIdx] = finalVal;
+                    _resultBytes[bIdx + 1] = finalVal;
+                    _resultBytes[bIdx + 2] = finalVal;
+
+                    bIdx += 3;
                 }
             });
+        }
 
-            // Kreiranje rezultujuće slike i oslobađanje stare
-            Bitmap resultBmp = new Bitmap(_imageWidth, _imageHeight, Allowed_RGB_pixel_format);
-            Rectangle rect = new Rectangle(0, 0, _imageWidth, _imageHeight);
-            BitmapData bmpData = resultBmp.LockBits(rect, ImageLockMode.WriteOnly, Allowed_RGB_pixel_format);
+        private void Process_GrayScale(int lowerLimit, int upperLimit, byte lowVal, byte highVal)
+        {
+            int widthMinus1 = _imageWidth - 1;
+            int heightMinus1 = _imageHeight - 1;
 
-            Marshal.Copy(_resultBytes, 0, bmpData.Scan0, _totalBytes);
-            resultBmp.UnlockBits(bmpData);
-
-            Image oldImage = Image_2.Image;
-            Image_2.Image = resultBmp;
-            if (oldImage != null)
+            Parallel.For(1, heightMinus1, y =>
             {
-                oldImage.Dispose();
-            }
+                int rowOffset = y * _imageWidth;
+                int prevRowOffset = rowOffset - _imageWidth;
+                int nextRowOffset = rowOffset + _imageWidth;
+                int bIdx = (y * _stride) + 3;
+
+                for (int x = 1; x < widthMinus1; x++)
+                {
+                    int mfd = ComputeMaxDiff(prevRowOffset, rowOffset, nextRowOffset, x);
+                    byte gray;
+
+                    if (mfd < lowerLimit)
+                    {
+                        gray = lowVal;
+                    }
+                    else if (mfd > upperLimit)
+                    {
+                        gray = highVal;
+                    }
+                    else
+                    {
+                        gray = (byte)((0.299 * _originalBytes[bIdx + 2]) +
+                                      (0.587 * _originalBytes[bIdx + 1]) +
+                                      (0.114 * _originalBytes[bIdx]));
+                    }
+
+                    _resultBytes[bIdx] = gray;
+                    _resultBytes[bIdx + 1] = gray;
+                    _resultBytes[bIdx + 2] = gray;
+
+                    bIdx += 3;
+                }
+            });
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            if (_resultBitmap != null)
+                _resultBitmap.Dispose();
+            if (Original_image != null)
+                Original_image.Dispose();
+            base.OnFormClosed(e);
         }
 
         #endregion
@@ -371,7 +477,6 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
         #endregion
     }
 }
-
 /************************************************************************
  * Program Licence :                                                    *
  *                                                                      *
