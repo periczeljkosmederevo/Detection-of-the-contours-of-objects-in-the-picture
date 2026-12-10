@@ -64,6 +64,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using static System.Windows.Forms.VisualStyles.VisualStyleElement.Button;
 
 namespace Detection_of_the_contours_of_objects_in_the_picture
 {
@@ -514,6 +515,84 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
         }
 
         #endregion
+
+        private void MainForm_Load(object sender, EventArgs e)
+        {
+            ArrangeControls();
+        }
+
+        private void MainForm_Resize(object sender, EventArgs e)
+        {
+            ArrangeControls();
+        }
+
+        private void ArrangeControls()
+        {
+            if (this.WindowState == FormWindowState.Minimized)
+                return;
+
+            int margin = 12;          // Spoljašnja margina od ivica forme
+            int centerGap = 24;       // Razmak između leve i desne polovine
+            int verticalGap = 8;      // Razmak između slika i donjih GroupBox-ova
+            int groupBoxHeight = Избор_Одступања_Осветљења.Height; // Zadržava postojeću visinu donjih boksova
+
+            int clientW = this.ClientSize.Width;
+            int clientH = this.ClientSize.Height;
+
+            // Tačno 50% raspoložive širine za svaku stranu
+            int halfWidth = (clientW - (2 * margin) - centerGap) / 2;
+            if (halfWidth < 100)
+                return;
+
+            int picHeight = clientH - (2 * margin) - verticalGap - groupBoxHeight;
+            if (picHeight < 100)
+                return;
+
+            int leftX = margin;
+            int rightX = margin + halfWidth + centerGap;
+            int groupBoxY = margin + picHeight + verticalGap;
+
+            // 1. Pozicioniranje oba PictureBox-a (50% / 50%)
+            Image_1.SetBounds(leftX, margin, halfWidth, picHeight);
+            Image_2.SetBounds(rightX, margin, halfWidth, picHeight);
+
+            // 2. Pozicioniranje oba donja GroupBox-a (50% / 50%)
+            Избор_Одступања_Осветљења.SetBounds(leftX, groupBoxY, halfWidth, groupBoxHeight);
+            Избор_Врсте_Приказа.SetBounds(rightX, groupBoxY, halfWidth, groupBoxHeight);
+
+            // 3. Centriranje unutrašnjih kontrola unutar oba GroupBox-a
+            CenterChildrenHorizontally(Избор_Одступања_Осветљења);
+            CenterChildrenHorizontally(Избор_Врсте_Приказа);
+        }
+
+        private void CenterChildrenHorizontally(System.Windows.Forms.GroupBox box)
+        {
+            if (box.Controls.Count == 0)
+                return;
+
+            int minLeft = int.MaxValue;
+            int maxRight = int.MinValue;
+
+            foreach (Control c in box.Controls)
+            {
+                if (c.Left < minLeft)
+                    minLeft = c.Left;
+                if (c.Right > maxRight)
+                    maxRight = c.Right;
+            }
+
+            int contentWidth = maxRight - minLeft;
+            int targetLeft = (box.ClientSize.Width - contentWidth) / 2;
+            int deltaX = targetLeft - minLeft;
+
+            if (deltaX != 0)
+            {
+                foreach (Control c in box.Controls)
+                {
+                    c.Left += deltaX;
+                }
+            }
+        }
     }
 }
 /************************************************************************
