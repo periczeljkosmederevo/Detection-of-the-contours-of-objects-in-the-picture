@@ -286,10 +286,24 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
  * For any further information please contact code author at his email. *
  ************************************************************************/
 
-/************************************
- * List Of Revisions                *
- ************************************
- *                                  *
- *                                  *
- *                                  *
- ************************************/
+/*******************************************************************************************************
+ * List Of Revisions                                                                                   *
+ *******************************************************************************************************
+ * Author : Perić Željko                                                                               *
+ * Date   : 10.12.2026                                                                                 *
+ * Description :                                                                                       *
+ * Refactored codebase using SOLID principles and clean separation of concerns:                        *
+ * extracted pixel filters (IPixelFilter), edge detection logic (IContourDetector /                    *
+ * DifferenceEdgeDetector), file I/O (ImageFileService), and UI layout (ResponsiveLayoutHelper).       *
+ * Replaced multi-dimensional arrays with 1D flat arrays and single-pass pixel processing.             *
+ * Added caching for image byte buffers and pixel brightness values to avoid redundant                 *
+ * recalculations when adjusting brightness limits or display modes.                                   *
+ * Implemented multi-threaded row processing using Parallel.For and zero-overhead generic              *
+ * struct filters with AggressiveInlining.                                                             *
+ * Reused a single persistent result Bitmap instance and preserved source DPI and EXIF metadata        *
+ * (including image orientation), eliminating GDI+ memory leaks.                                       *
+ * Added Timer-based debouncing (30 ms) for smooth slider adjustments without UI thread blocking.      *
+ * Added proportional dual-panel layout resizing and horizontal centering of child controls.           *
+ * Fixed file extension check when saving output images (reading Save_Image_Dialog instead of          *
+ * Load_Image_Dialog) and added support for .JPEG extension.                                           *
+ *******************************************************************************************************/
