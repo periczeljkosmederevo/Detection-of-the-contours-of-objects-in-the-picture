@@ -59,400 +59,318 @@
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace Detection_of_the_contours_of_objects_in_the_picture
 {
-	/// <summary>
-	/// Description of MainForm.
-	/// </summary>
-	public partial class MainForm : Form
-	{
-		#region-   Declaration of global variables   -
-		//
-		
-		// Variable for storing original image
-		Bitmap Original_image;
-		
-		
-		// The program handles only the image saved in standard
-		// JPEG or BMP 24 bits RGB format.
-		// Eight bits (one byte) for each component of RGB color.
-		const PixelFormat Allowed_RGB_pixel_format = PixelFormat.Format24bppRgb;
-		
-		//
-		#endregion
-		
-		public MainForm()
-		{
-			//
-			// The InitializeComponent() call is required for Windows Forms designer support.
-			//
-			InitializeComponent();
-		}
-		
-		#region-    Input-Output part of the program   -
-		void Image_1_Click(object sender, EventArgs e)
-		{
-			// Click on the image opens a dialog box
-			// for selecting new image for processing, contour detection.
-			DialogResult Choice = Load_Image_Dialog.ShowDialog();
-			
-			Refresh();
-			
-			if(Choice == DialogResult.OK)
-			{
-				string Document_Format = Load_Image_Dialog.FileName.Substring(Load_Image_Dialog.FileName.Length-3,3).ToUpper();
-				if(Document_Format == "BMP" || Document_Format == "JPG")
-					Original_image = new Bitmap(Load_Image_Dialog.FileName);
-				else
-					MessageBox.Show(" You have selected a document whose format does not match the supported formats (JPEG or BMP).    ",
-					                " Error!   ",
-					                MessageBoxButtons.OK,
-					                MessageBoxIcon.Exclamation);
+    public partial class MainForm : Form
+    {
+        #region - Declaration of global variables -
 
-				if(Original_image!=null && Original_image.PixelFormat == Allowed_RGB_pixel_format)
-				{
-					Image_1.Image = Original_image;
-					
-					Start_Contour_Detection();
-				}
-				else
-					Original_image = null;
-			}
-			
-			Refresh();
-		}
-		
-		void Image_2_Click(object sender, EventArgs e)
-		{
-			// Click on the image opens a dialog box for saving new result image.
-			bool Choice_ОК = false;
-			
-			if(Image_2.Image!=null)
-			{
-				while(!Choice_ОК)
-				{
-					DialogResult Choice = Save_Image_Dialog.ShowDialog();
-					
-					Refresh();
-					
-					if(Choice == DialogResult.OK && Save_Image_Dialog.FileName!=Load_Image_Dialog.FileName)
-					{
-						string Document_Format = Load_Image_Dialog.FileName.Substring(Load_Image_Dialog.FileName.Length-3,3).ToUpper();
-						if(Document_Format=="BMP")
-						{
-							Image_2.Image.Save(Save_Image_Dialog.FileName,ImageFormat.Bmp);
-							Choice_ОК = true;
-						}
-						else if(Document_Format=="JPG")
-						{
-							Image_2.Image.Save(Save_Image_Dialog.FileName,ImageFormat.Jpeg);
-							Choice_ОК = true;
-						}
-						else
-							MessageBox.Show(" You have selected a document whose format does not match the supported formats (JPEG or BMP).    ",
-							                " Error!   ",
-							                MessageBoxButtons.OK,
-							                MessageBoxIcon.Exclamation);
-					}
-					else if(Choice == DialogResult.OK && Save_Image_Dialog.FileName==Load_Image_Dialog.FileName)
-						MessageBox.Show(" You have selected a document that is currently in use   \n" +
-						                " and it is not possible to overwrite it.   ",
-						                " Error!   ",
-						                MessageBoxButtons.OK,
-						                MessageBoxIcon.Exclamation);
-					else
-						Choice_ОК = true;
-				}
-			}
-		}
-		#endregion
-		
-		#region-   Main part of program   -
-		//
-		void Start_Contour_Detection()
-		{
-			// Copy original image to new bitmap
-			Bitmap bmp = (Bitmap)Original_image.Clone();
+        private Bitmap Original_image;
+        private const PixelFormat Allowed_RGB_pixel_format = PixelFormat.Format24bppRgb;
 
-			int Image_width = bmp.Width;
-			int Image_height = bmp.Height;
-			
-			// Rectangle size
-			Rectangle Rectangle = new Rectangle(0, 0, Image_width, Image_height);
-			
-			// Lock bitmap inside memory for faster processing and load bitmap data
-			BitmapData bmp_Data = bmp.LockBits(Rectangle, ImageLockMode.ReadWrite, bmp.PixelFormat);
-			
-			
-			// Load adress of the first byte of the bitmap,
-			// it is pointer to the adress
-			IntPtr bmp_First_byte_adress = bmp_Data.Scan0;
+        // Keširani podaci originalne slike (računaju se samo jednom pri učitavanju)
+        private byte[] _originalBytes;
+        private byte[] _resultBytes;
+        private float[] _brightness;
+        private int _imageWidth;
+        private int _imageHeight;
+        private int _stride;
+        private int _totalBytes;
 
-			
-			//
-			// Declaration of the matrix that should contain all bytes of the bitmap data
-			//
-			// Bitmap must contain 24 bits (three bytes) per pixel
-			// One byte for each component of RGB color of pixels
-			int Number_of_pixels = Image_width * Image_height;
-			int Number_of_bytes  = Number_of_pixels * 3;
-			//
-			// Because of the way the bitmap data are stored in the memory, 
-			// so called 'bytes fine alignment inside the row',
-			// number of bytes in a row is rounded up to the nearest number divisible by four
-			// So that one row of the bitmap is always containing the same or larger number of bytes,
-			// that is necessary for memorising data for the actual number of points in row
-			int Exact_number_of_bytes_in_row  = bmp_Data.Stride;
-			int Necessary_number_of_bytes = Image_width*3;
-			//
-			int Number_of_alignment_bytes =  Exact_number_of_bytes_in_row - Necessary_number_of_bytes;
-			//
-			// Total count of bytes necesary for all image pixels
-			Number_of_bytes += Image_height * Number_of_alignment_bytes;
-			//
-			// One dimensional matrix for memorizing bitmap
-			// values of RGB components of color of pixels
-			byte[] bmp_RGB_values = new byte[Number_of_bytes];
-			
-			
-			// Copy values of RGB components of pixel color from bitmap to matrix
-			Marshal.Copy(bmp_First_byte_adress, bmp_RGB_values, 0, Number_of_bytes);
-			
-			
-			
-			// Two dimensional matrix for memorizing bitmap
-			// values of RGB components of color of pixels
-			byte [,,] RGB = new byte[Image_width,Image_height,3];
-			
-			// Matrix for memorizing values of brightness of pixels
-			float [,] Brightness = new float[Image_width,Image_height];
-			
-			// Byte counter inside one dimenzional matrix
-			int bmp_k = 0;
-			
-			
-			// Copy bitmap values of RGB components of color of pixels,
-			// from one dimenzional to two dimenzional matrix
-			// and fill matrix Brightness with values of brightness of pixels
-			//
-			// NOTICE :
-			// When loading bitmap data
-			// BitmapData bmp_Data = bmp.LockBits(Rectangle, ImageLockMode.ReadWrite, bmp.PixelFormat); ,
-			// values of RGB components of color of pixels are returned in opposite direction
-			// RGB -> BGR
-			//
-			for (int i=0;i<Image_height;i++)
-			{
-				for(int j=0;j<Image_width;j++)
-				{
-					// Value of R component of pixel color
-					RGB[j,i,0] = bmp_RGB_values[bmp_k+2];
-					
-					// Value of G component of pixel color
-					RGB[j,i,1] = bmp_RGB_values[bmp_k+1];
-					
-					// Value of B component of pixel color
-					RGB[j,i,2] = bmp_RGB_values[bmp_k+0];
-					
-					// Value of pixel brightness
-					Brightness[j,i] = Color.FromArgb
-						(
-							bmp_RGB_values[bmp_k+2],
-							bmp_RGB_values[bmp_k+1],
-							bmp_RGB_values[bmp_k+0]
-						).GetBrightness();
-					
-					bmp_k+=3;
-				}
-				
-				bmp_k+= Number_of_alignment_bytes;
-			}
+        #endregion
 
+        public MainForm()
+        {
+            InitializeComponent();
+        }
 
-			// Load lower and upper limit of the brightness 
-			float lower_limit  = (float) Lower_Brightness_Limit.Value;
-			float upper_limit  = (float) Upper_Brightness_Limit.Value;
-			
-			// Maximum found value for the difference in brightness 
-			// between the opposing pixels
-			float mfd = 0;
-			
-			for(int i=1;i<Image_height-1;i++)
-			{
-				for(int j=1;j<Image_width-1;j++)
-				{
-					
-					//
-					mfd = Math.Abs(Brightness[j-1,i-1]-Brightness[j+1,i+1]);
-					
-					//
-					if(mfd<Math.Abs(Brightness[j-1,i+1]-Brightness[j+1,i-1]))
-						mfd=Math.Abs(Brightness[j-1,i+1]-Brightness[j+1,i-1]);
-					
-					//
-					if(mfd<Math.Abs(Brightness[j,i+1]-Brightness[j,i-1]))
-						mfd=Math.Abs(Brightness[j,i+1]-Brightness[j,i-1]);
-					
-					//
-					if(mfd<Math.Abs(Brightness[j-1,i]-Brightness[j+1,i]))
-						mfd=Math.Abs(Brightness[j-1,i]-Brightness[j+1,i]);
-					
-					//
-					if(Invert_Edge_Color.Checked)
-					{
-						if(mfd<lower_limit)
-						{
-							RGB[j,i,0] = (byte) 255;
-							RGB[j,i,1] = (byte) 255;
-							RGB[j,i,2] = (byte) 255;
-						}
-						else if(mfd>upper_limit)
-						{
-							RGB[j,i,0] = (byte) 0;
-							RGB[j,i,1] = (byte) 0;
-							RGB[j,i,2] = (byte) 0;
-						}
-					}
-					else
-					{
-						if(mfd<lower_limit)
-						{
-							RGB[j,i,0] = (byte) 0;
-							RGB[j,i,1] = (byte) 0;
-							RGB[j,i,2] = (byte) 0;
-						}
-						else if(mfd>upper_limit)
-						{
-							RGB[j,i,0] = (byte) 255;
-							RGB[j,i,1] = (byte) 255;
-							RGB[j,i,2] = (byte) 255;
-						}
-					}
-					
-				}
-			}
-			
-			
-			if(Black_White.Checked)
-			{
-				for(int i=1;i<Image_height-1;i++)
-				{
-					for(int j=1;j<Image_width-1;j++)
-					{
-						if(Invert_Edge_Color.Checked)
-						{
-							if(RGB[j,i,0] < 255 || RGB[j,i,1] < 255 || RGB[j,i,2] < 255)
-								RGB[j,i,0] = RGB[j,i,1] = RGB[j,i,2] = (byte) 0;
-						}
-						else
-						{
-							if(RGB[j,i,0] > 0 || RGB[j,i,1] > 0 || RGB[j,i,2] > 0)
-								RGB[j,i,0] = RGB[j,i,1] = RGB[j,i,2] = (byte) 255;
-						}
-					}
-				}
-			}
-			
-			
-			if(Gray_Scale.Checked)
-			{
-				for(int i=1;i<Image_height-1;i++)
-				{
-					for(int j=1;j<Image_width-1;j++)
-					{
-						RGB[j,i,0] = RGB[j,i,1] = RGB[j,i,2] =
-							(byte)
-							(
-								(0.299*RGB[j,i,0]) +
-								(0.587*RGB[j,i,1]) +
-								(0.114*RGB[j,i,2])
-							);
-					}
-				}
-			}
-			
-			
-			// Byte counter inside one dimenzional matrix
-			bmp_k = 0;
-			
-			// Copy new bitmap values of RGB components of color of pixels,
-			// from two dimenzional to one dimenzional matrix
-			for (int i=0;i<Image_height;i++)
-			{
-				for(int j=0;j<Image_width;j++)
-				{
-					// Value of R component of pixel color
-					bmp_RGB_values[bmp_k+2] = RGB[j,i,0];
-					
-					// Value of G component of pixel color
-					bmp_RGB_values[bmp_k+1] = RGB[j,i,1];
-					
-					// Value of B component of pixel color
-					bmp_RGB_values[bmp_k+0] = RGB[j,i,2];
-					
-					bmp_k+=3;
-				}
-				
-				bmp_k+=Number_of_alignment_bytes;
-			}
-			
-			// Copy new values of RGB components of pixel color from matrix back to bitmap
-			Marshal.Copy(bmp_RGB_values, 0, bmp_First_byte_adress, Number_of_bytes);
-			
-			// Unlock bitmap inside memory
-			bmp.UnlockBits(bmp_Data);
-			
-			// Show the processed image
-			Image_2.Image = bmp;
-		}
-		//
-		#endregion
+        #region - Input-Output part of the program -
 
-		#region-   Event process, part of program   -
-		void Process_Image()
-		{
-			// Start new contour detection
-			if(Original_image!=null)
-				Start_Contour_Detection();
-		}
-		
-		void Invert_Edge_Color_CheckedChanged(object sender, EventArgs e)
-		{
-			Process_Image();
-		}
-		
-		void RGB_CheckedChanged(object sender, EventArgs e)
-		{
-			if(RGB.Checked)
-				Process_Image();
-		}
-		
-		void Black_White_CheckedChanged(object sender, EventArgs e)
-		{
-			if(Black_White.Checked)
-				Process_Image();
-		}
-		
-		void Gray_Scale_CheckedChanged(object sender, EventArgs e)
-		{
-			if(Gray_Scale.Checked)
-				Process_Image();
-		}
-		
-		void Lower_Brightness_Limit_ValueChanged(object sender, EventArgs e)
-		{
-			Process_Image();
-		}
-		
-		void Upper_Brightness_Limit_ValueChanged(object sender, EventArgs e)
-		{
-			Process_Image();
-		}
-		#endregion
-	}
+        private void Image_1_Click(object sender, EventArgs e)
+        {
+            if (Load_Image_Dialog.ShowDialog() != DialogResult.OK)
+                return;
+
+            string ext = Path.GetExtension(Load_Image_Dialog.FileName).ToUpperInvariant();
+            if (ext != ".BMP" && ext != ".JPG" && ext != ".JPEG")
+            {
+                MessageBox.Show("You have selected a document whose format does not match the supported formats (JPEG or BMP).",
+                                "Error!",
+                                MessageBoxButtons.OK,
+                                MessageBoxIcon.Exclamation);
+                return;
+            }
+
+            Bitmap loadedBmp = new Bitmap(Load_Image_Dialog.FileName);
+
+            if (loadedBmp.PixelFormat != Allowed_RGB_pixel_format)
+            {
+                loadedBmp.Dispose();
+                MessageBox.Show("Image must be in 24-bit RGB format.",
+                                "Error!",
+                                MessageBoxButtons.OK,
+                                MessageBoxIcon.Exclamation);
+                return;
+            }
+
+            // Oslobađanje prethodne slike iz memorije
+            if (Original_image != null)
+            {
+                Original_image.Dispose();
+            }
+
+            Original_image = loadedBmp;
+            Image_1.Image = Original_image;
+
+            Prepare_Image_Cache();
+            Start_Contour_Detection();
+        }
+
+        private void Image_2_Click(object sender, EventArgs e)
+        {
+            if (Image_2.Image == null)
+                return;
+
+            while (true)
+            {
+                if (Save_Image_Dialog.ShowDialog() != DialogResult.OK)
+                    break;
+
+                if (string.Equals(Save_Image_Dialog.FileName, Load_Image_Dialog.FileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    MessageBox.Show("You have selected a document that is currently in use\nand it is not possible to overwrite it.",
+                                    "Error!",
+                                    MessageBoxButtons.OK,
+                                    MessageBoxIcon.Exclamation);
+                    continue;
+                }
+
+                // Ispravljeno: čita se ekstenzija iz Save_Image_Dialog umesto Load_Image_Dialog
+                string ext = Path.GetExtension(Save_Image_Dialog.FileName).ToUpperInvariant();
+                if (ext == ".BMP")
+                {
+                    Image_2.Image.Save(Save_Image_Dialog.FileName, ImageFormat.Bmp);
+                    break;
+                }
+                else if (ext == ".JPG" || ext == ".JPEG")
+                {
+                    Image_2.Image.Save(Save_Image_Dialog.FileName, ImageFormat.Jpeg);
+                    break;
+                }
+                else
+                {
+                    MessageBox.Show("You have selected a document whose format does not match the supported formats (JPEG or BMP).",
+                                    "Error!",
+                                    MessageBoxButtons.OK,
+                                    MessageBoxIcon.Exclamation);
+                }
+            }
+        }
+
+        #endregion
+
+        #region - Main part of program -
+
+        /// <summary>
+        /// Jednokratno učitava bajtove slike i unapred izračunava osvetljenost (Brightness) svakog piksela.
+        /// </summary>
+        private void Prepare_Image_Cache()
+        {
+            _imageWidth = Original_image.Width;
+            _imageHeight = Original_image.Height;
+
+            Rectangle rect = new Rectangle(0, 0, _imageWidth, _imageHeight);
+            BitmapData bmpData = Original_image.LockBits(rect, ImageLockMode.ReadOnly, Allowed_RGB_pixel_format);
+
+            _stride = bmpData.Stride;
+            _totalBytes = _stride * _imageHeight;
+
+            _originalBytes = new byte[_totalBytes];
+            _resultBytes = new byte[_totalBytes];
+            _brightness = new float[_imageWidth * _imageHeight];
+
+            Marshal.Copy(bmpData.Scan0, _originalBytes, 0, _totalBytes);
+            Original_image.UnlockBits(bmpData);
+
+            // Brzo izračunavanje HSL Brightness vrednosti: (Max(R,G,B) + Min(R,G,B)) / 510f
+            for (int y = 0; y < _imageHeight; y++)
+            {
+                int rowByteOffset = y * _stride;
+                int rowPixelOffset = y * _imageWidth;
+
+                for (int x = 0; x < _imageWidth; x++)
+                {
+                    int bIdx = rowByteOffset + (x * 3);
+                    byte b = _originalBytes[bIdx];
+                    byte g = _originalBytes[bIdx + 1];
+                    byte r = _originalBytes[bIdx + 2];
+
+                    byte max = r > g ? (r > b ? r : b) : (g > b ? g : b);
+                    byte min = r < g ? (r < b ? r : b) : (g < b ? g : b);
+
+                    _brightness[rowPixelOffset + x] = (max + min) / 510.0f;
+                }
+            }
+        }
+
+        private void Start_Contour_Detection()
+        {
+            if (_originalBytes == null)
+                return;
+
+            // Kopiranje originalnih bajtova kao osnove (čuva rubne piksele debljine 1px)
+            Buffer.BlockCopy(_originalBytes, 0, _resultBytes, 0, _totalBytes);
+
+            float lowerLimit = (float)Lower_Brightness_Limit.Value;
+            float upperLimit = (float)Upper_Brightness_Limit.Value;
+
+            bool invertEdge = Invert_Edge_Color.Checked;
+            bool isBlackWhite = Black_White.Checked;
+            bool isGrayScale = Gray_Scale.Checked;
+
+            byte lowVal = invertEdge ? (byte)255 : (byte)0;
+            byte highVal = invertEdge ? (byte)0 : (byte)255;
+
+            int widthMinus1 = _imageWidth - 1;
+            int heightMinus1 = _imageHeight - 1;
+
+            // Jedan objedinjeni prolaz za detekciju ivica i primenu filtera prikaza
+            for (int y = 1; y < heightMinus1; y++)
+            {
+                int rowOffset = y * _imageWidth;
+                int prevRowOffset = (y - 1) * _imageWidth;
+                int nextRowOffset = (y + 1) * _imageWidth;
+                int byteRowOffset = y * _stride;
+
+                for (int x = 1; x < widthMinus1; x++)
+                {
+                    // 1. Dijagonala gore-levo / dole-desno
+                    float mfd = Math.Abs(_brightness[prevRowOffset + x - 1] - _brightness[nextRowOffset + x + 1]);
+
+                    // 2. Dijagonala dole-levo / gore-desno
+                    float diff = Math.Abs(_brightness[nextRowOffset + x - 1] - _brightness[prevRowOffset + x + 1]);
+                    if (diff > mfd)
+                        mfd = diff;
+
+                    // 3. Vertikalno gore / dole
+                    diff = Math.Abs(_brightness[nextRowOffset + x] - _brightness[prevRowOffset + x]);
+                    if (diff > mfd)
+                        mfd = diff;
+
+                    // 4. Horizontalno levo / desno
+                    diff = Math.Abs(_brightness[rowOffset + x - 1] - _brightness[rowOffset + x + 1]);
+                    if (diff > mfd)
+                        mfd = diff;
+
+                    int bIdx = byteRowOffset + (x * 3);
+                    byte r, g, b;
+
+                    if (mfd < lowerLimit)
+                    {
+                        r = g = b = lowVal;
+                    }
+                    else if (mfd > upperLimit)
+                    {
+                        r = g = b = highVal;
+                    }
+                    else
+                    {
+                        b = _originalBytes[bIdx];
+                        g = _originalBytes[bIdx + 1];
+                        r = _originalBytes[bIdx + 2];
+                    }
+
+                    // Primena režima prikaza direktno u istom prolazu
+                    if (isBlackWhite)
+                    {
+                        if (invertEdge)
+                        {
+                            if (r < 255 || g < 255 || b < 255)
+                                r = g = b = 0;
+                        }
+                        else
+                        {
+                            if (r > 0 || g > 0 || b > 0)
+                                r = g = b = 255;
+                        }
+                    }
+                    else if (isGrayScale)
+                    {
+                        byte gray = (byte)((0.299f * r) + (0.587f * g) + (0.114f * b));
+                        r = g = b = gray;
+                    }
+
+                    _resultBytes[bIdx] = b;
+                    _resultBytes[bIdx + 1] = g;
+                    _resultBytes[bIdx + 2] = r;
+                }
+            }
+
+            // Kreiranje rezultujuće slike i oslobađanje stare
+            Bitmap resultBmp = new Bitmap(_imageWidth, _imageHeight, Allowed_RGB_pixel_format);
+            Rectangle rect = new Rectangle(0, 0, _imageWidth, _imageHeight);
+            BitmapData bmpData = resultBmp.LockBits(rect, ImageLockMode.WriteOnly, Allowed_RGB_pixel_format);
+
+            Marshal.Copy(_resultBytes, 0, bmpData.Scan0, _totalBytes);
+            resultBmp.UnlockBits(bmpData);
+
+            Image oldImage = Image_2.Image;
+            Image_2.Image = resultBmp;
+            if (oldImage != null)
+            {
+                oldImage.Dispose();
+            }
+        }
+
+        #endregion
+
+        #region - Event process, part of program -
+
+        private void Process_Image()
+        {
+            if (Original_image != null)
+                Start_Contour_Detection();
+        }
+
+        private void Invert_Edge_Color_CheckedChanged(object sender, EventArgs e)
+        {
+            Process_Image();
+        }
+
+        private void RGB_CheckedChanged(object sender, EventArgs e)
+        {
+            if (RGB.Checked)
+                Process_Image();
+        }
+
+        private void Black_White_CheckedChanged(object sender, EventArgs e)
+        {
+            if (Black_White.Checked)
+                Process_Image();
+        }
+
+        private void Gray_Scale_CheckedChanged(object sender, EventArgs e)
+        {
+            if (Gray_Scale.Checked)
+                Process_Image();
+        }
+
+        private void Lower_Brightness_Limit_ValueChanged(object sender, EventArgs e)
+        {
+            Process_Image();
+        }
+
+        private void Upper_Brightness_Limit_ValueChanged(object sender, EventArgs e)
+        {
+            Process_Image();
+        }
+
+        #endregion
+    }
 }
 
 /************************************************************************
