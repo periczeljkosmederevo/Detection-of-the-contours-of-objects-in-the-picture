@@ -69,13 +69,120 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
 {
     public partial class MainForm : Form
     {
+        #region - Pixel Filter Structs (Zero-Overhead Generics) -
+
+        private interface IPixelFilter
+        {
+            void Apply(int mfd, int lowerLimit, int upperLimit, byte lowVal, byte highVal,
+                       byte[] src, byte[] dst, int bIdx);
+        }
+
+        private struct RgbFilter : IPixelFilter
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Apply(int mfd, int lowerLimit, int upperLimit, byte lowVal, byte highVal,
+                              byte[] src, byte[] dst, int bIdx)
+            {
+                if (mfd < lowerLimit)
+                {
+                    dst[bIdx] = lowVal;
+                    dst[bIdx + 1] = lowVal;
+                    dst[bIdx + 2] = lowVal;
+                }
+                else if (mfd > upperLimit)
+                {
+                    dst[bIdx] = highVal;
+                    dst[bIdx + 1] = highVal;
+                    dst[bIdx + 2] = highVal;
+                }
+                else
+                {
+                    dst[bIdx] = src[bIdx];
+                    dst[bIdx + 1] = src[bIdx + 1];
+                    dst[bIdx + 2] = src[bIdx + 2];
+                }
+            }
+        }
+
+        private struct BlackWhiteFilter : IPixelFilter
+        {
+            private readonly bool _invertEdge;
+
+            public BlackWhiteFilter(bool invertEdge)
+            {
+                _invertEdge = invertEdge;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Apply(int mfd, int lowerLimit, int upperLimit, byte lowVal, byte highVal,
+                              byte[] src, byte[] dst, int bIdx)
+            {
+                byte r, g, b;
+
+                if (mfd < lowerLimit)
+                {
+                    r = g = b = lowVal;
+                }
+                else if (mfd > upperLimit)
+                {
+                    r = g = b = highVal;
+                }
+                else
+                {
+                    b = src[bIdx];
+                    g = src[bIdx + 1];
+                    r = src[bIdx + 2];
+                }
+
+                byte finalVal;
+                if (_invertEdge)
+                    finalVal = (r < 255 || g < 255 || b < 255) ? (byte)0 : (byte)255;
+                else
+                    finalVal = (r > 0 || g > 0 || b > 0) ? (byte)255 : (byte)0;
+
+                dst[bIdx] = finalVal;
+                dst[bIdx + 1] = finalVal;
+                dst[bIdx + 2] = finalVal;
+            }
+        }
+
+        private struct GrayScaleFilter : IPixelFilter
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Apply(int mfd, int lowerLimit, int upperLimit, byte lowVal, byte highVal,
+                              byte[] src, byte[] dst, int bIdx)
+            {
+                byte gray;
+
+                if (mfd < lowerLimit)
+                {
+                    gray = lowVal;
+                }
+                else if (mfd > upperLimit)
+                {
+                    gray = highVal;
+                }
+                else
+                {
+                    gray = (byte)((0.299 * src[bIdx + 2]) +
+                                  (0.587 * src[bIdx + 1]) +
+                                  (0.114 * src[bIdx]));
+                }
+
+                dst[bIdx] = gray;
+                dst[bIdx + 1] = gray;
+                dst[bIdx + 2] = gray;
+            }
+        }
+
+        #endregion
+
         #region - Declaration of global variables -
 
         private Bitmap Original_image;
         private Bitmap _resultBitmap;
         private const PixelFormat Allowed_RGB_pixel_format = PixelFormat.Format24bppRgb;
 
-        // Keširani podaci originalne slike (računaju se samo jednom pri učitavanju)
         private byte[] _originalBytes;
         private byte[] _resultBytes;
         private ushort[] _brightness;
@@ -176,9 +283,6 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
 
         #region - Main part of program -
 
-        /// <summary>
-        /// Jednokratno učitava bajtove slike, priprema stalni izlazni Bitmap i računa celobrojnu osvetljenost (0..510).
-        /// </summary>
         private void Prepare_Image_Cache()
         {
             _imageWidth = Original_image.Width;
@@ -197,10 +301,8 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
             Marshal.Copy(bmpData.Scan0, _originalBytes, 0, _totalBytes);
             Original_image.UnlockBits(bmpData);
 
-            // Kopiranje rubnih piksela (1px okvir) u _resultBytes samo jednom pri učitavanju slike
             Buffer.BlockCopy(_originalBytes, 0, _resultBytes, 0, _totalBytes);
 
-            // Kreiranje jednog stalnog izlaznog Bitmap-a umesto alokacije pri svakoj promeni
             if (_resultBitmap != null)
             {
                 _resultBitmap.Dispose();
@@ -208,7 +310,6 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
             _resultBitmap = new Bitmap(_imageWidth, _imageHeight, Allowed_RGB_pixel_format);
             Image_2.Image = _resultBitmap;
 
-            // Paralelno izračunavanje osvetljenosti u opsegu 0..510 (2 bajta po pikselu)
             Parallel.For(0, _imageHeight, y =>
             {
                 int rowByteOffset = y * _stride;
@@ -234,7 +335,6 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
             if (_originalBytes == null || _resultBitmap == null)
                 return;
 
-            // Skaliranje pragova na opseg 0..510
             int lowerLimit = (int)((float)Lower_Brightness_Limit.Value * 510.0f);
             int upperLimit = (int)((float)Upper_Brightness_Limit.Value * 510.0f);
 
@@ -242,21 +342,19 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
             byte lowVal = invertEdge ? (byte)255 : (byte)0;
             byte highVal = invertEdge ? (byte)0 : (byte)255;
 
-            // Izbor specijalizovane petlje van Parallel.For (eliminisani if uslovi unutar petlje)
             if (Black_White.Checked)
             {
-                Process_BlackWhite(lowerLimit, upperLimit, invertEdge, lowVal, highVal);
+                ProcessImage(new BlackWhiteFilter(invertEdge), lowerLimit, upperLimit, lowVal, highVal);
             }
             else if (Gray_Scale.Checked)
             {
-                Process_GrayScale(lowerLimit, upperLimit, lowVal, highVal);
+                ProcessImage(new GrayScaleFilter(), lowerLimit, upperLimit, lowVal, highVal);
             }
             else
             {
-                Process_RGB(lowerLimit, upperLimit, lowVal, highVal);
+                ProcessImage(new RgbFilter(), lowerLimit, upperLimit, lowVal, highVal);
             }
 
-            // Upis u već postojeći Bitmap i osvežavanje prikaza bez nove GDI+ alokacije
             Rectangle rect = new Rectangle(0, 0, _imageWidth, _imageHeight);
             BitmapData bmpData = _resultBitmap.LockBits(rect, ImageLockMode.WriteOnly, Allowed_RGB_pixel_format);
 
@@ -266,156 +364,50 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
             Image_2.Invalidate();
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private int ComputeMaxDiff(int prevRowOffset, int rowOffset, int nextRowOffset, int x)
+        private void ProcessImage<TFilter>(TFilter filter, int lowerLimit, int upperLimit, byte lowVal, byte highVal)
+            where TFilter : struct, IPixelFilter
         {
-            int d1 = _brightness[prevRowOffset + x - 1] - _brightness[nextRowOffset + x + 1];
-            if (d1 < 0)
-                d1 = -d1;
-
-            int d2 = _brightness[nextRowOffset + x - 1] - _brightness[prevRowOffset + x + 1];
-            if (d2 < 0)
-                d2 = -d2;
-            if (d2 > d1)
-                d1 = d2;
-
-            int d3 = _brightness[nextRowOffset + x] - _brightness[prevRowOffset + x];
-            if (d3 < 0)
-                d3 = -d3;
-            if (d3 > d1)
-                d1 = d3;
-
-            int d4 = _brightness[rowOffset + x - 1] - _brightness[rowOffset + x + 1];
-            if (d4 < 0)
-                d4 = -d4;
-            if (d4 > d1)
-                d1 = d4;
-
-            return d1;
-        }
-
-        private void Process_RGB(int lowerLimit, int upperLimit, byte lowVal, byte highVal)
-        {
-            int widthMinus1 = _imageWidth - 1;
+            int width = _imageWidth;
+            int widthMinus1 = width - 1;
             int heightMinus1 = _imageHeight - 1;
+            int stride = _stride;
+
+            ushort[] brightness = _brightness;
+            byte[] orig = _originalBytes;
+            byte[] dest = _resultBytes;
 
             Parallel.For(1, heightMinus1, y =>
             {
-                int rowOffset = y * _imageWidth;
-                int prevRowOffset = rowOffset - _imageWidth;
-                int nextRowOffset = rowOffset + _imageWidth;
-                int bIdx = (y * _stride) + 3;
+                int rowOffset = y * width;
+                int prevRowOffset = rowOffset - width;
+                int nextRowOffset = rowOffset + width;
+                int bIdx = (y * stride) + 3;
 
                 for (int x = 1; x < widthMinus1; x++)
                 {
-                    int mfd = ComputeMaxDiff(prevRowOffset, rowOffset, nextRowOffset, x);
+                    int d1 = brightness[prevRowOffset + x - 1] - brightness[nextRowOffset + x + 1];
+                    if (d1 < 0)
+                        d1 = -d1;
 
-                    if (mfd < lowerLimit)
-                    {
-                        _resultBytes[bIdx] = lowVal;
-                        _resultBytes[bIdx + 1] = lowVal;
-                        _resultBytes[bIdx + 2] = lowVal;
-                    }
-                    else if (mfd > upperLimit)
-                    {
-                        _resultBytes[bIdx] = highVal;
-                        _resultBytes[bIdx + 1] = highVal;
-                        _resultBytes[bIdx + 2] = highVal;
-                    }
-                    else
-                    {
-                        _resultBytes[bIdx] = _originalBytes[bIdx];
-                        _resultBytes[bIdx + 1] = _originalBytes[bIdx + 1];
-                        _resultBytes[bIdx + 2] = _originalBytes[bIdx + 2];
-                    }
+                    int d2 = brightness[nextRowOffset + x - 1] - brightness[prevRowOffset + x + 1];
+                    if (d2 < 0)
+                        d2 = -d2;
+                    if (d2 > d1)
+                        d1 = d2;
 
-                    bIdx += 3;
-                }
-            });
-        }
+                    int d3 = brightness[nextRowOffset + x] - brightness[prevRowOffset + x];
+                    if (d3 < 0)
+                        d3 = -d3;
+                    if (d3 > d1)
+                        d1 = d3;
 
-        private void Process_BlackWhite(int lowerLimit, int upperLimit, bool invertEdge, byte lowVal, byte highVal)
-        {
-            int widthMinus1 = _imageWidth - 1;
-            int heightMinus1 = _imageHeight - 1;
+                    int d4 = brightness[rowOffset + x - 1] - brightness[rowOffset + x + 1];
+                    if (d4 < 0)
+                        d4 = -d4;
+                    if (d4 > d1)
+                        d1 = d4;
 
-            Parallel.For(1, heightMinus1, y =>
-            {
-                int rowOffset = y * _imageWidth;
-                int prevRowOffset = rowOffset - _imageWidth;
-                int nextRowOffset = rowOffset + _imageWidth;
-                int bIdx = (y * _stride) + 3;
-
-                for (int x = 1; x < widthMinus1; x++)
-                {
-                    int mfd = ComputeMaxDiff(prevRowOffset, rowOffset, nextRowOffset, x);
-                    byte r, g, b;
-
-                    if (mfd < lowerLimit)
-                    {
-                        r = g = b = lowVal;
-                    }
-                    else if (mfd > upperLimit)
-                    {
-                        r = g = b = highVal;
-                    }
-                    else
-                    {
-                        b = _originalBytes[bIdx];
-                        g = _originalBytes[bIdx + 1];
-                        r = _originalBytes[bIdx + 2];
-                    }
-
-                    byte finalVal;
-                    if (invertEdge)
-                        finalVal = (r < 255 || g < 255 || b < 255) ? (byte)0 : (byte)255;
-                    else
-                        finalVal = (r > 0 || g > 0 || b > 0) ? (byte)255 : (byte)0;
-
-                    _resultBytes[bIdx] = finalVal;
-                    _resultBytes[bIdx + 1] = finalVal;
-                    _resultBytes[bIdx + 2] = finalVal;
-
-                    bIdx += 3;
-                }
-            });
-        }
-
-        private void Process_GrayScale(int lowerLimit, int upperLimit, byte lowVal, byte highVal)
-        {
-            int widthMinus1 = _imageWidth - 1;
-            int heightMinus1 = _imageHeight - 1;
-
-            Parallel.For(1, heightMinus1, y =>
-            {
-                int rowOffset = y * _imageWidth;
-                int prevRowOffset = rowOffset - _imageWidth;
-                int nextRowOffset = rowOffset + _imageWidth;
-                int bIdx = (y * _stride) + 3;
-
-                for (int x = 1; x < widthMinus1; x++)
-                {
-                    int mfd = ComputeMaxDiff(prevRowOffset, rowOffset, nextRowOffset, x);
-                    byte gray;
-
-                    if (mfd < lowerLimit)
-                    {
-                        gray = lowVal;
-                    }
-                    else if (mfd > upperLimit)
-                    {
-                        gray = highVal;
-                    }
-                    else
-                    {
-                        gray = (byte)((0.299 * _originalBytes[bIdx + 2]) +
-                                      (0.587 * _originalBytes[bIdx + 1]) +
-                                      (0.114 * _originalBytes[bIdx]));
-                    }
-
-                    _resultBytes[bIdx] = gray;
-                    _resultBytes[bIdx + 1] = gray;
-                    _resultBytes[bIdx + 2] = gray;
+                    filter.Apply(d1, lowerLimit, upperLimit, lowVal, highVal, orig, dest, bIdx);
 
                     bIdx += 3;
                 }
