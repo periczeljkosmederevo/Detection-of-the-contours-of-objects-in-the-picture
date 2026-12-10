@@ -73,14 +73,14 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
 
         private interface IPixelFilter
         {
-            void Apply(int mfd, int lowerLimit, int upperLimit, byte lowVal, byte highVal,
+            void Apply(float mfd, float lowerLimit, float upperLimit, byte lowVal, byte highVal,
                        byte[] src, byte[] dst, int bIdx);
         }
 
         private struct RgbFilter : IPixelFilter
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Apply(int mfd, int lowerLimit, int upperLimit, byte lowVal, byte highVal,
+            public void Apply(float mfd, float lowerLimit, float upperLimit, byte lowVal, byte highVal,
                               byte[] src, byte[] dst, int bIdx)
             {
                 if (mfd < lowerLimit)
@@ -114,7 +114,7 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Apply(int mfd, int lowerLimit, int upperLimit, byte lowVal, byte highVal,
+            public void Apply(float mfd, float lowerLimit, float upperLimit, byte lowVal, byte highVal,
                               byte[] src, byte[] dst, int bIdx)
             {
                 byte r, g, b;
@@ -149,7 +149,7 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
         private struct GrayScaleFilter : IPixelFilter
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Apply(int mfd, int lowerLimit, int upperLimit, byte lowVal, byte highVal,
+            public void Apply(float mfd, float lowerLimit, float upperLimit, byte lowVal, byte highVal,
                               byte[] src, byte[] dst, int bIdx)
             {
                 byte gray;
@@ -183,9 +183,12 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
         private Bitmap _resultBitmap;
         private const PixelFormat Allowed_RGB_pixel_format = PixelFormat.Format24bppRgb;
 
+        // Tajmer za sprečavanje nagomilavanja poziva pri brzom pomeranju klizača
+        private Timer _debounceTimer;
+
         private byte[] _originalBytes;
         private byte[] _resultBytes;
-        private ushort[] _brightness;
+        private float[] _brightness;
         private int _imageWidth;
         private int _imageHeight;
         private int _stride;
@@ -196,6 +199,11 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
         public MainForm()
         {
             InitializeComponent();
+
+            // Inicijalizacija debounce tajmera (30 ms daje glatko osvežavanje bez gušenja UI niti)
+            _debounceTimer = new Timer();
+            _debounceTimer.Interval = 30;
+            _debounceTimer.Tick += DebounceTimer_Tick;
         }
 
         #region - Input-Output part of the program -
@@ -226,6 +234,8 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
                                 MessageBoxIcon.Exclamation);
                 return;
             }
+
+            _debounceTimer.Stop();
 
             if (Original_image != null)
             {
@@ -296,7 +306,7 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
 
             _originalBytes = new byte[_totalBytes];
             _resultBytes = new byte[_totalBytes];
-            _brightness = new ushort[_imageWidth * _imageHeight];
+            _brightness = new float[_imageWidth * _imageHeight];
 
             Marshal.Copy(bmpData.Scan0, _originalBytes, 0, _totalBytes);
             Original_image.UnlockBits(bmpData);
@@ -308,8 +318,17 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
                 _resultBitmap.Dispose();
             }
             _resultBitmap = new Bitmap(_imageWidth, _imageHeight, Allowed_RGB_pixel_format);
+
+            // Kopiranje DPI rezolucije i EXIF metapodataka (uključujući orijentaciju slike)
+            _resultBitmap.SetResolution(Original_image.HorizontalResolution, Original_image.VerticalResolution);
+            foreach (PropertyItem prop in Original_image.PropertyItems)
+            {
+                _resultBitmap.SetPropertyItem(prop);
+            }
+
             Image_2.Image = _resultBitmap;
 
+            // Izračunavanje osvetljenosti identično metodi Color.GetBrightness()
             Parallel.For(0, _imageHeight, y =>
             {
                 int rowByteOffset = y * _stride;
@@ -325,7 +344,7 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
                     byte max = r > g ? (r > b ? r : b) : (g > b ? g : b);
                     byte min = r < g ? (r < b ? r : b) : (g < b ? g : b);
 
-                    _brightness[rowPixelOffset + x] = (ushort)(max + min);
+                    _brightness[rowPixelOffset + x] = (max + min) / 510.0f;
                 }
             });
         }
@@ -335,8 +354,8 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
             if (_originalBytes == null || _resultBitmap == null)
                 return;
 
-            int lowerLimit = (int)((float)Lower_Brightness_Limit.Value * 510.0f);
-            int upperLimit = (int)((float)Upper_Brightness_Limit.Value * 510.0f);
+            float lowerLimit = (float)Lower_Brightness_Limit.Value;
+            float upperLimit = (float)Upper_Brightness_Limit.Value;
 
             bool invertEdge = Invert_Edge_Color.Checked;
             byte lowVal = invertEdge ? (byte)255 : (byte)0;
@@ -364,7 +383,7 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
             Image_2.Invalidate();
         }
 
-        private void ProcessImage<TFilter>(TFilter filter, int lowerLimit, int upperLimit, byte lowVal, byte highVal)
+        private void ProcessImage<TFilter>(TFilter filter, float lowerLimit, float upperLimit, byte lowVal, byte highVal)
             where TFilter : struct, IPixelFilter
         {
             int width = _imageWidth;
@@ -372,7 +391,7 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
             int heightMinus1 = _imageHeight - 1;
             int stride = _stride;
 
-            ushort[] brightness = _brightness;
+            float[] brightness = _brightness;
             byte[] orig = _originalBytes;
             byte[] dest = _resultBytes;
 
@@ -385,24 +404,24 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
 
                 for (int x = 1; x < widthMinus1; x++)
                 {
-                    int d1 = brightness[prevRowOffset + x - 1] - brightness[nextRowOffset + x + 1];
-                    if (d1 < 0)
+                    float d1 = brightness[prevRowOffset + x - 1] - brightness[nextRowOffset + x + 1];
+                    if (d1 < 0f)
                         d1 = -d1;
 
-                    int d2 = brightness[nextRowOffset + x - 1] - brightness[prevRowOffset + x + 1];
-                    if (d2 < 0)
+                    float d2 = brightness[nextRowOffset + x - 1] - brightness[prevRowOffset + x + 1];
+                    if (d2 < 0f)
                         d2 = -d2;
                     if (d2 > d1)
                         d1 = d2;
 
-                    int d3 = brightness[nextRowOffset + x] - brightness[prevRowOffset + x];
-                    if (d3 < 0)
+                    float d3 = brightness[nextRowOffset + x] - brightness[prevRowOffset + x];
+                    if (d3 < 0f)
                         d3 = -d3;
                     if (d3 > d1)
                         d1 = d3;
 
-                    int d4 = brightness[rowOffset + x - 1] - brightness[rowOffset + x + 1];
-                    if (d4 < 0)
+                    float d4 = brightness[rowOffset + x - 1] - brightness[rowOffset + x + 1];
+                    if (d4 < 0f)
                         d4 = -d4;
                     if (d4 > d1)
                         d1 = d4;
@@ -416,6 +435,11 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            if (_debounceTimer != null)
+            {
+                _debounceTimer.Stop();
+                _debounceTimer.Dispose();
+            }
             if (_resultBitmap != null)
                 _resultBitmap.Dispose();
             if (Original_image != null)
@@ -427,43 +451,66 @@ namespace Detection_of_the_contours_of_objects_in_the_picture
 
         #region - Event process, part of program -
 
-        private void Process_Image()
+        private void DebounceTimer_Tick(object sender, EventArgs e)
         {
+            _debounceTimer.Stop();
+
             if (Original_image != null)
+            {
                 Start_Contour_Detection();
+            }
+        }
+
+        private void Schedule_Image_Processing()
+        {
+            if (Original_image == null)
+                return;
+
+            _debounceTimer.Stop();
+            _debounceTimer.Start();
+        }
+
+        private void Process_Image_Immediate()
+        {
+            _debounceTimer.Stop();
+
+            if (Original_image != null)
+            {
+                Start_Contour_Detection();
+            }
         }
 
         private void Invert_Edge_Color_CheckedChanged(object sender, EventArgs e)
         {
-            Process_Image();
+            Process_Image_Immediate();
         }
 
         private void RGB_CheckedChanged(object sender, EventArgs e)
         {
             if (RGB.Checked)
-                Process_Image();
+                Process_Image_Immediate();
         }
 
         private void Black_White_CheckedChanged(object sender, EventArgs e)
         {
             if (Black_White.Checked)
-                Process_Image();
+                Process_Image_Immediate();
         }
 
         private void Gray_Scale_CheckedChanged(object sender, EventArgs e)
         {
             if (Gray_Scale.Checked)
-                Process_Image();
+                Process_Image_Immediate();
         }
 
         private void Lower_Brightness_Limit_ValueChanged(object sender, EventArgs e)
         {
-            Process_Image();
+            Schedule_Image_Processing();
         }
 
         private void Upper_Brightness_Limit_ValueChanged(object sender, EventArgs e)
         {
-            Process_Image();
+            Schedule_Image_Processing();
         }
 
         #endregion
